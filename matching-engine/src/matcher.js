@@ -1,5 +1,5 @@
 const {
-    getAlerts,
+    getMatchingAlerts,
     removeAlert
 } = require("./alertStore");
 
@@ -12,8 +12,10 @@ function isMatched(alert, currentPrice) {
     const target = Number(alert.target_price);
     const current = Number(currentPrice);
 
-    if (!Number.isFinite(target) ||
-        !Number.isFinite(current)) {
+    if (
+        !Number.isFinite(target) ||
+        !Number.isFinite(current)
+    ) {
         throw new Error("Invalid price");
     }
 
@@ -30,18 +32,20 @@ function isMatched(alert, currentPrice) {
 
 async function matchPrice(priceData) {
 
-    const symbol = priceData.symbol;
-    const currentPrice = priceData.current_price;
+    const { symbol, current_price } = priceData;
 
-    const alerts = await getAlerts(symbol);
+    const matchingAlerts = await getMatchingAlerts(
+        symbol,
+        current_price
+    );
 
-    for (const alert of alerts) {
+    for (const alert of matchingAlerts) {
 
-        if (isMatched(alert, currentPrice)) {
+        if (isMatched(alert, current_price)) {
 
             await publishTriggeredAlert(
                 alert,
-                currentPrice
+                current_price
             );
 
             await removeAlert(

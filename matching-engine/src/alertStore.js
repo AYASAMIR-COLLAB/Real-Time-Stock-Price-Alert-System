@@ -1,45 +1,119 @@
 const { redisClient } = require("./redis");
 
-async function storeAlert(alert) {
+function getKeys(symbol) {
 
-    const key = `alerts:${alert.symbol}`;
-
-    await redisClient.hSet(
-        key,
-        String(alert.alert_id),
-        JSON.stringify(alert)
-    );
-
-    console.log(
-        `Alert stored: ${alert.alert_id} | ` +
-        `${alert.symbol} | ${alert.direction} | ` +
-        `$${alert.target_price}`
-    );
+    return {
+        above: `alerts:${symbol}:above`,
+        below: `alerts:${symbol}:below`,
+        data: `alerts:${symbol}:data`
+    };
 }
 
-async function getAlerts(symbol) {
+async function storeAlert(alert) {
 
-    const key = `alerts:${symbol}`;
+    const keys = getKeys(alert.symbol);
 
-    const alerts = await redisClient.hGetAll(key);
+    const alertId = String(alert.alert_id);
+    const targetPrice = Number(alert.target_price);
 
-    return Object.values(alerts).map(
-        (alert) => JSON.parse(alert)
+    if (!Number.isFinite(targetPrice)) {
+        throw new Error("Invalid target price");
+    }
+
+    if (
+        alert.direction !== "above" &&
+        alert.direction !== "below"
+    ) {
+        throw new Error("Invalid alert direction");
+    }
+
+    const sortedSetKey = keys[alert.direction];
+
+    const oppositeKey =
+        alert.direction === "above"
+            ? keys.below
+            : keys.above;
+
+    await redisClient.multi()
+
+        .hSet(
+            keys.data,
+            alertId,
+            JSON.stringify(alert)
+        )
+
+        .zRem(oppositeKey, alertId)
+
+        .zAdd(sortedSetKey, {
+            score: targetPrice,
+            value: alertId
+        })
+
+        .exec();
+}
+
+async function getMatchingAlerts(symbol, currentPrice) {
+
+    const keys = getKeys(symbol);
+
+    const price = Number(currentPrice);
+
+    if (!Number.isFinite(price)) {
+        throw new Error("Invalid price");
+    }
+
+    const [aboveIds, belowIds] = await Promise.all([
+
+        redisClient.zRangeByScore(
+            keys.above,
+            "-inf",
+            price
+        ),
+
+        redisClient.zRangeByScore(
+            keys.below,
+            price,
+            "+inf"
+        )
+    ]);
+
+    const matchingIds = [
+        ...new Set([...aboveIds, ...belowIds])
+    ];
+
+    if (matchingIds.length === 0) {
+        return [];
+    }
+
+    const alerts = await redisClient.hmGet(
+        keys.data,
+        matchingIds
     );
+
+    return alerts
+        .filter(value => value !== null)
+        .map(value => JSON.parse(value));
 }
 
 async function removeAlert(symbol, alertId) {
 
-    const key = `alerts:${symbol}`;
+    const keys = getKeys(symbol);
 
-    await redisClient.hDel(
-        key,
-        String(alertId)
-    );
+    const id = String(alertId);
+
+    await redisClient.multi()
+
+        .zRem(keys.above, id)
+
+        .zRem(keys.below, id)
+
+        .hDel(keys.data, id)
+
+        .exec();
 }
 
 module.exports = {
     storeAlert,
-    getAlerts,
+    getMatchingAlerts,
     removeAlert
 };
