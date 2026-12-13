@@ -1,37 +1,49 @@
-const { randomUUID } = require("crypto");
+const { randomUUID } = require("node:crypto");
+
 const { redisClient } = require("./redis");
 
-async function publishPrice(priceData) {
+const stream =
+    process.env.PRICE_STREAM || "prices.events";
 
-    const event = {
+function createPriceEvent(priceData) {
+
+    return {
         event_id: randomUUID(),
+
         event_type: "price.updated",
+
         occurred_at: new Date().toISOString(),
+
         version: 1,
+
         data: {
             symbol: priceData.symbol,
             current_price: priceData.current_price
         }
     };
+}
 
-    const streamName = process.env.PRICE_STREAM;
+async function publishPriceBatch(prices) {
 
-    const messageId = await redisClient.xAdd(
-        streamName,
-        "*",
-        {
-            event: JSON.stringify(event)
-        }
-    );
+    const requests = prices.map(priceData => {
 
-    console.log(
-        `Published: ${priceData.symbol} | ` +
-        `$${priceData.current_price} | ID: ${messageId}`
-    );
+        const event = createPriceEvent(priceData);
 
-    return messageId;
+        return redisClient.xAdd(
+            stream,
+            "*",
+            {
+                event: JSON.stringify(event)
+            }
+        );
+    });
+
+    const results = await Promise.all(requests);
+
+    return results.length;
 }
 
 module.exports = {
-    publishPrice
+    createPriceEvent,
+    publishPriceBatch
 };
