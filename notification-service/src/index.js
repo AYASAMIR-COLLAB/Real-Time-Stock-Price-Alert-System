@@ -30,7 +30,7 @@ function parseFields(fields) {
 async function handleMessage(id, fields) {
   const raw = parseFields(fields);
   // نفترض إن الحدث كله جوه حقل payload كـ JSON (محتاج تأكيد من الفريق)
-  const event = raw.payload ? JSON.parse(raw.payload) : raw;
+    const event = raw.event ? JSON.parse(raw.event) : raw.payload ? JSON.parse(raw.payload) : raw;
 
   if (event.event_type !== 'alert.triggered') {
     await redis.xack(STREAM, GROUP, id); // مش بتاعنا، نعمله ACK ونعدّي
