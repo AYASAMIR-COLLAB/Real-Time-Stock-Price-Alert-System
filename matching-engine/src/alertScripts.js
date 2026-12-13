@@ -93,7 +93,66 @@ redis.call("HDEL", KEYS[3], alertId)
 return messageId
 `;
 
+const MATCH_ALERTS_SCRIPT = CHECK_KEY_TYPES + `
+checkType(KEYS[1], "zset")
+checkType(KEYS[2], "zset")
+checkType(KEYS[3], "hash")
+
+local price = ARGV[1]
+
+local aboveIds = redis.call(
+    "ZRANGE",
+    KEYS[1],
+    "-inf",
+    price,
+    "BYSCORE"
+)
+
+local belowIds = redis.call(
+    "ZRANGE",
+    KEYS[2],
+    price,
+    "+inf",
+    "BYSCORE"
+)
+
+local alerts = {}
+local seen = {}
+
+local function collectAlerts(ids)
+
+    for _, alertId in ipairs(ids) do
+
+        if not seen[alertId] then
+
+            seen[alertId] = true
+
+            local alertData = redis.call(
+                "HGET",
+                KEYS[3],
+                alertId
+            )
+
+            if alertData then
+
+                alerts[#alerts + 1] = alertData
+
+            end
+
+        end
+
+    end
+
+end
+
+collectAlerts(aboveIds)
+collectAlerts(belowIds)
+
+return alerts
+`;
+
 module.exports = {
     STORE_ALERT_SCRIPT,
-    TRIGGER_ALERT_SCRIPT
+    TRIGGER_ALERT_SCRIPT,
+    MATCH_ALERTS_SCRIPT
 };

@@ -1,7 +1,8 @@
 const { redisClient } = require("./redis");
 
 const {
-    STORE_ALERT_SCRIPT
+    STORE_ALERT_SCRIPT,
+    MATCH_ALERTS_SCRIPT
 } = require("./alertScripts");
 
 function getKeys(symbol) {
@@ -64,37 +65,24 @@ async function getMatchingAlerts(symbol, currentPrice) {
         throw new Error("Invalid price");
     }
 
-    const [aboveIds, belowIds] = await Promise.all([
+    const alerts = await redisClient.eval(
+        MATCH_ALERTS_SCRIPT,
+        {
+            keys: [
+                keys.above,
+                keys.below,
+                keys.data
+            ],
 
-        redisClient.zRangeByScore(
-            keys.above,
-            "-inf",
-            price
-        ),
-
-        redisClient.zRangeByScore(
-            keys.below,
-            price,
-            "+inf"
-        )
-    ]);
-
-    const matchingIds = [
-        ...new Set([...aboveIds, ...belowIds])
-    ];
-
-    if (matchingIds.length === 0) {
-        return [];
-    }
-
-    const alerts = await redisClient.hmGet(
-        keys.data,
-        matchingIds
+            arguments: [
+                String(price)
+            ]
+        }
     );
 
-    return alerts
-        .filter(value => value !== null)
-        .map(value => JSON.parse(value));
+    return alerts.map(
+        value => JSON.parse(value)
+    );
 }
 
 async function removeAlert(symbol, alertId) {

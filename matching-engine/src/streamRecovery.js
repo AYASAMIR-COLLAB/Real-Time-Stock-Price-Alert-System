@@ -3,7 +3,9 @@ const { redisClient } = require("./redis");
 const { setTimeout: sleep } =
     require("node:timers/promises");
 
-const BATCH_SIZE = 10;
+const BATCH_SIZE = 250;
+const RECOVERY_BATCH_SIZE = 10;
+
 const BLOCK_TIME = 5000;
 const RETRY_DELAY = 1000;
 
@@ -41,42 +43,80 @@ async function createConsumerGroup(
     }
 }
 
-async function processMessage(
+async function processBatch(
     stream,
     group,
-    message,
+    messages,
     handler
 ) {
 
-    try {
+    const acknowledgedIds = [];
 
-        const event = JSON.parse(
-            message.message.event
-        );
+    let success = true;
 
-        await handler(event);
+    for (const message of messages) {
 
-        await redisClient.xAck(
-            stream,
-            group,
-            message.id
-        );
+        try {
 
-        console.log(
-            `Event acknowledged: ${message.id}`
-        );
+            const event = JSON.parse(
+                message.message.event
+            );
 
-        return true;
+            await handler(event);
 
-    } catch (error) {
+            acknowledgedIds.push(message.id);
 
-        console.error(
-            `Processing Error [${group}] [${message.id}]:`,
-            error.message
-        );
+        } catch (error) {
 
-        return false;
+            console.error(
+                `Processing Error [${group}] [${message?.id}]:`,
+                error.message
+            );
+
+            success = false;
+
+            break;
+        }
     }
+
+    if (acknowledgedIds.length > 0) {
+
+        try {
+
+            const acknowledged =
+                await redisClient.xAck(
+                    stream,
+                    group,
+                    acknowledgedIds
+                );
+
+            if (
+                Number(acknowledged) !==
+                acknowledgedIds.length
+            ) {
+
+                console.error(
+                    `Unexpected acknowledgement count [${group}]`
+                );
+
+                success = false;
+            }
+
+        } catch (error) {
+
+            console.error(
+                `Acknowledgement Error [${group}]:`,
+                error.message
+            );
+
+            success = false;
+        }
+    }
+
+    return {
+        success,
+        processedCount: acknowledgedIds.length
+    };
 }
 
 async function recoverPendingMessages({
@@ -98,7 +138,7 @@ async function recoverPendingMessages({
             consumer,
             MIN_IDLE_TIME,
             cursor,
-            { COUNT: BATCH_SIZE }
+            { COUNT: RECOVERY_BATCH_SIZE }
         );
 
         cursor = result.nextId;
@@ -111,30 +151,23 @@ async function recoverPendingMessages({
             );
         }
 
-        for (const message of result.messages) {
+        const messages = result.messages.filter(
+            message => message !== null
+        );
 
-            if (!message) {
-                continue;
-            }
+        const batchResult = await processBatch(
+            stream,
+            group,
+            messages,
+            handler
+        );
 
-            console.log(
-                `Recovering pending event: ${message.id}`
-            );
+        if (!batchResult.success) {
 
-            const success = await processMessage(
-                stream,
-                group,
-                message,
-                handler
-            );
-
-            if (!success) {
-
-                return false;
-            }
-
-            recoveredCount++;
+            return false;
         }
+
+        recoveredCount += batchResult.processedCount;
 
     } while (cursor !== "0-0");
 
@@ -205,29 +238,23 @@ async function runStreamConsumer({
         );
 
         if (!result) {
+
             continue;
         }
 
         for (const streamData of result) {
 
-            for (const message of streamData.messages) {
+            const batchResult = await processBatch(
+                stream,
+                group,
+                streamData.messages,
+                handler
+            );
 
-                const success = await processMessage(
-                    stream,
-                    group,
-                    message,
-                    handler
-                );
+            if (!batchResult.success) {
 
-                if (!success) {
+                recoveryRequired = true;
 
-                    recoveryRequired = true;
-
-                    break;
-                }
-            }
-
-            if (recoveryRequired) {
                 break;
             }
         }
@@ -240,6 +267,7 @@ async function runStreamConsumer({
 }
 
 module.exports = {
+    processBatch,
     recoverPendingMessages,
     runStreamConsumer
 };
