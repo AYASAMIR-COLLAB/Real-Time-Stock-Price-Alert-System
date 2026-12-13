@@ -6,6 +6,10 @@ const {
     runStreamConsumer
 } = require("./streamRecovery");
 
+const {
+    findUnmatchedPrefix
+} = require("./priceBatch");
+
 const stream = process.env.PRICE_STREAM;
 const group = process.env.PRICE_GROUP;
 const consumer = process.env.PRICE_CONSUMER;
@@ -27,7 +31,8 @@ async function startPriceConsumer() {
         group,
         consumer,
         startId: "$",
-        handler: handlePriceEvent
+        handler: handlePriceEvent,
+        fastPrefix: findUnmatchedPrefix
     });
 }
 

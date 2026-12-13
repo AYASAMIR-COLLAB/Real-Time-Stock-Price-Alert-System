@@ -47,16 +47,57 @@ async function processBatch(
     stream,
     group,
     messages,
-    handler
+    handler,
+    fastPrefix
 ) {
 
     const acknowledgedIds = [];
 
     let success = true;
+    let index = 0;
 
-    for (const message of messages) {
+    while (index < messages.length) {
+
+        const message = messages[index];
 
         try {
+
+            if (fastPrefix) {
+
+                const count = await fastPrefix(
+                    messages,
+                    index
+                );
+
+                if (
+                    !Number.isInteger(count) ||
+                    count < 0 ||
+                    count > messages.length - index
+                ) {
+
+                    throw new Error(
+                        "Invalid fast prefix result"
+                    );
+                }
+
+                if (count > 0) {
+
+                    for (
+                        let i = index;
+                        i < index + count;
+                        i++
+                    ) {
+
+                        acknowledgedIds.push(
+                            messages[i].id
+                        );
+                    }
+
+                    index += count;
+
+                    continue;
+                }
+            }
 
             const event = JSON.parse(
                 message.message.event
@@ -65,6 +106,8 @@ async function processBatch(
             await handler(event);
 
             acknowledgedIds.push(message.id);
+
+            index++;
 
         } catch (error) {
 
@@ -155,6 +198,9 @@ async function recoverPendingMessages({
             message => message !== null
         );
 
+        // Use the original sequential processing
+        // mechanism during pending message recovery.
+
         const batchResult = await processBatch(
             stream,
             group,
@@ -184,7 +230,8 @@ async function runStreamConsumer({
     group,
     consumer,
     startId,
-    handler
+    handler,
+    fastPrefix
 }) {
 
     await createConsumerGroup(
@@ -248,7 +295,8 @@ async function runStreamConsumer({
                 stream,
                 group,
                 streamData.messages,
-                handler
+                handler,
+                fastPrefix
             );
 
             if (!batchResult.success) {
