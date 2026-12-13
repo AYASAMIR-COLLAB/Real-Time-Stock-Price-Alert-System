@@ -16,11 +16,17 @@ const {
     createConsumerGroup
 } = require("./streamRecovery");
 
+const {
+    isReconciliationEnabled,
+    reconcileAlertIndexes
+} = require("./indexReconciliation");
+
 const { setTimeout: sleep } =
     require("node:timers/promises");
 
 const { performance } =
     require("node:perf_hooks");
+
 
 function isWarmupEnabled() {
 
@@ -36,6 +42,7 @@ function isWarmupEnabled() {
 
     return value === "true";
 }
+
 
 async function prepareConsumerGroups() {
 
@@ -56,6 +63,7 @@ async function prepareConsumerGroups() {
     );
 }
 
+
 async function runStartupWarmup(pool) {
 
     if (!pool) {
@@ -73,6 +81,36 @@ async function runStartupWarmup(pool) {
 
     await checkPostgresConnection(pool);
 
+    if (isReconciliationEnabled()) {
+
+        // Verify the required database table
+        // and columns before removing indexes.
+
+        await pool.query(`
+            SELECT
+                id,
+                user_id,
+                symbol,
+                target_price,
+                direction,
+                status
+            FROM alerts
+            LIMIT 0
+        `);
+
+        console.log(
+            "PostgreSQL alert schema verified"
+        );
+
+        await reconcileAlertIndexes();
+
+    } else {
+
+        console.log(
+            "Redis startup index reconciliation disabled"
+        );
+    }
+
     const result = await warmUpAlerts(
         getActiveAlerts(pool)
     );
@@ -83,6 +121,7 @@ async function runStartupWarmup(pool) {
 
     return result;
 }
+
 
 async function waitForAlertCatchup(
     timeoutMs = 30000
@@ -129,6 +168,7 @@ async function waitForAlertCatchup(
         "Initial alert catch-up timeout"
     );
 }
+
 
 module.exports = {
     isWarmupEnabled,
