@@ -6,6 +6,10 @@ const redis = new Redis(process.env.REDIS_URL);
 const STREAM = process.env.STREAM_NAME;
 const GROUP = process.env.GROUP_NAME;
 const CONSUMER = process.env.CONSUMER_NAME;
+const DEAD_STREAM = process.env.DEAD_STREAM || 'notifications.dead';
+const MAX_RETRIES = Number(process.env.MAX_RETRIES || 5);
+const RETRY_IDLE_MS = Number(process.env.RETRY_IDLE_MS || 10000);
+const RETRY_INTERVAL_MS = Number(process.env.RETRY_INTERVAL_MS || 5000);
 
 async function ensureGroup() {
   try {
@@ -47,6 +51,8 @@ async function handleMessage(id, fields) {
     {
       headers: { Authorization: `Bearer ${process.env.INTERNAL_TOKEN}` },
       timeout: 5000,
+      // 2xx نجاح، و409 (مكررة) كمان نعتبرها نجاح
+      validateStatus: (s) => (s >= 200 && s < 300) || s === 409,
     }
   );
 
@@ -54,9 +60,55 @@ async function handleMessage(id, fields) {
   console.log(`Processed ${event.event_id}`);
 }
 
+// نقل الرسالة اللي فشلت كتير لـ Dead Letter
+async function moveToDead(id, reason) {
+  const entries = await redis.xrange(STREAM, id, id);
+  if (entries.length > 0) {
+    const [, fields] = entries[0];
+    await redis.xadd(DEAD_STREAM, '*', ...fields, 'original_id', id, 'reason', reason);
+  }
+  await redis.xack(STREAM, GROUP, id);
+  console.error(`Moved ${id} to ${DEAD_STREAM}: ${reason}`);
+}
+
+// إعادة محاولة الرسائل المعلّقة
+let retrying = false;
+async function retryPending() {
+  if (retrying) return;
+  retrying = true;
+  try {
+    const pending = await redis.xpending(
+      STREAM, GROUP, 'IDLE', RETRY_IDLE_MS, '-', '+', 20
+    );
+    for (const [id, , , deliveryCount] of pending) {
+      if (deliveryCount >= MAX_RETRIES) {
+        await moveToDead(id, `failed ${deliveryCount} times`);
+        continue;
+      }
+      const claimed = await redis.xclaim(STREAM, GROUP, CONSUMER, RETRY_IDLE_MS, id);
+      for (const msg of claimed) {
+        if (!msg) continue;
+        const [mid, fields] = msg;
+        try {
+          console.log(`Retrying ${mid} (attempt ${deliveryCount + 1})`);
+          await handleMessage(mid, fields);
+        } catch (err) {
+          console.error(`Retry failed ${mid}, no ACK:`, err.message);
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Retry loop error:', err.message);
+  } finally {
+    retrying = false;
+  }
+}
+
 async function main() {
   await ensureGroup();
   console.log('Notification service listening...');
+  setInterval(retryPending, RETRY_INTERVAL_MS);
+
   while (true) {
     try {
       const res = await redis.xreadgroup(
