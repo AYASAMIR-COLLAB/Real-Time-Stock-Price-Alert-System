@@ -13,18 +13,68 @@ const {
     startPriceConsumer
 } = require("./priceConsumer");
 
+const {
+    isWarmupEnabled,
+    runStartupWarmup,
+    waitForAlertCatchup
+} = require("./startupWarmup");
+
 async function main() {
 
     try {
 
+        const warmupEnabled =
+            isWarmupEnabled();
+
         await connectRedis();
 
-        console.log("Matching Engine Started");
+        if (warmupEnabled) {
 
-        await Promise.all([
-            startAlertConsumer(),
-            startPriceConsumer()
-        ]);
+            await runStartupWarmup();
+
+            const alertTask =
+                startAlertConsumer();
+
+            await Promise.race([
+
+                waitForAlertCatchup(),
+
+                alertTask.then(() => {
+
+                    throw new Error(
+                        "Alert consumer stopped during startup"
+                    );
+                })
+            ]);
+
+            console.log(
+                "Matching Engine Started"
+            );
+
+            await Promise.all([
+
+                alertTask,
+
+                startPriceConsumer()
+            ]);
+
+        } else {
+
+            console.log(
+                "PostgreSQL startup warm-up disabled"
+            );
+
+            console.log(
+                "Matching Engine Started"
+            );
+
+            await Promise.all([
+
+                startAlertConsumer(),
+
+                startPriceConsumer()
+            ]);
+        }
 
     } catch (error) {
 
@@ -36,14 +86,17 @@ async function main() {
         process.exitCode = 1;
 
         if (alertReader.isOpen) {
+
             alertReader.destroy();
         }
 
-        if (priceReader?.isOpen) {
-        priceReader.destroy();
+        if (priceReader.isOpen) {
+
+            priceReader.destroy();
         }
 
         if (redisClient.isOpen) {
+
             await redisClient.close();
         }
     }

@@ -315,6 +315,7 @@ async function runStreamConsumer({
 }
 
 module.exports = {
+    createConsumerGroup,
     processBatch,
     recoverPendingMessages,
     runStreamConsumer
