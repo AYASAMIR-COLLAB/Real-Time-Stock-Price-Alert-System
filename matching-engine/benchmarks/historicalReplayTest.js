@@ -3,7 +3,7 @@ const { randomUUID } = require("node:crypto");
 
 // Isolated benchmark environment
 
-process.env.REDIS_URL = "redis://127.0.0.1:6380";
+process.env.REDIS_URL = (process.env.BENCHMARK_REDIS_URL || "redis://127.0.0.1:6380");
 
 process.env.DB_HOST = "127.0.0.1";
 process.env.DB_PORT = "5433";

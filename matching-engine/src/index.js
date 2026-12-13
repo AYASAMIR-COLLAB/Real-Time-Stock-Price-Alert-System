@@ -23,6 +23,10 @@ const {
     waitForAlertCatchup
 } = require("./startupWarmup");
 
+const {
+    isReconciliationEnabled
+} = require("./indexReconciliation");
+
 async function main() {
 
     let pool = null;
@@ -31,6 +35,19 @@ async function main() {
 
         const warmupEnabled =
             isWarmupEnabled();
+
+        const reconciliationEnabled =
+            isReconciliationEnabled();
+
+        if (
+            reconciliationEnabled &&
+            !warmupEnabled
+        ) {
+
+            throw new Error(
+                "Redis reconciliation requires PostgreSQL warm-up"
+            );
+        }
 
         await connectRedis();
 

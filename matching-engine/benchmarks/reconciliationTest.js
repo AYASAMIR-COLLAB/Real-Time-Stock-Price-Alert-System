@@ -10,7 +10,7 @@ const path = require("node:path");
 const { Pool } = require("pg");
 const { createClient } = require("redis");
 
-const REDIS_URL = "redis://127.0.0.1:6381";
+const REDIS_URL = (process.env.RECONCILIATION_REDIS_URL || "redis://127.0.0.1:6381");
 
 const runId = randomUUID();
 const suffix = runId.replace(/-/g, "");

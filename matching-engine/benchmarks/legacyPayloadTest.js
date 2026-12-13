@@ -11,7 +11,7 @@ const {
     parseStreamEvent
 } = require("../src/eventParser");
 
-const REDIS_URL = "redis://127.0.0.1:6380";
+const REDIS_URL = (process.env.BENCHMARK_REDIS_URL || "redis://127.0.0.1:6380");
 
 const runId = randomUUID();
 
