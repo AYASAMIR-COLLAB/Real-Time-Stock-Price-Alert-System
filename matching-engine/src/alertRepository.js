@@ -145,7 +145,30 @@ async function* getActiveAlerts(
     }
 }
 
+async function getAlertById(pool, alertId) {
+
+    const id = toSafeId(alertId, "alert_id");
+
+    const result = await pool.query(
+        `
+        SELECT
+            id::text AS id,
+            user_id::text AS user_id,
+            symbol,
+            target_price::text AS target_price,
+            direction,
+            status
+        FROM alerts
+        WHERE id = $1::bigint
+        `,
+        [String(id)]
+    );
+
+    return result.rows[0] || null;
+}
+
 module.exports = {
     mapAlert,
-    getActiveAlerts
+    getActiveAlerts,
+    getAlertById
 };

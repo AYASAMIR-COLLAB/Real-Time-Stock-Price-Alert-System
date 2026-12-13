@@ -11,12 +11,11 @@ const { createClient } = require("redis");
 const REDIS_URL = "redis://127.0.0.1:6380";
 
 const runId = randomUUID();
-
 const suffix = runId.replace(/-/g, "");
-
 const schema = `startup_${suffix}`;
 
-const SYMBOL = `ST${suffix.slice(0, 14).toUpperCase()}`;
+const SYMBOL =
+    `ST${suffix.slice(0, 14).toUpperCase()}`;
 
 const DB_PASSWORD = process.env.DB_PASSWORD;
 
@@ -64,9 +63,7 @@ function createStreams(name) {
 }
 
 const disabledStreams = createStreams("disabled");
-
 const enabledStreams = createStreams("enabled");
-
 const failedStreams = createStreams("failure");
 
 
@@ -82,17 +79,11 @@ async function prepareDatabase() {
     );
 
     pool = new Pool({
-
         host: "127.0.0.1",
-
         port: 5433,
-
         database: "stock_alerts_test",
-
         user: "stock_user",
-
         password: DB_PASSWORD,
-
         connectionTimeoutMillis: 5000
     });
 
@@ -130,6 +121,9 @@ async function prepareDatabase() {
         VALUES (1);
     `);
 
+    // All alert.created events must have a
+    // corresponding PostgreSQL record.
+
     await pool.query(
         `
         INSERT INTO ${schema}.alerts (
@@ -143,13 +137,15 @@ async function prepareDatabase() {
         VALUES
             ($1, 1, $4, 190, 'above', 'active'),
             ($2, 1, $4, 180, 'below', 'active'),
-            ($3, 1, $4, 170, 'above', 'triggered')
+            ($3, 1, $4, 170, 'above', 'triggered'),
+            ($5, 1, $4, 195, 'above', 'active')
         `,
         [
             activeId,
             belowId,
             inactiveId,
-            SYMBOL
+            SYMBOL,
+            streamAlertId
         ]
     );
 
@@ -174,18 +170,13 @@ function startEngine(
 ) {
 
     const child = spawn(
-
         process.execPath,
-
         ["src/index.js"],
-
         {
             cwd: path.resolve(__dirname, ".."),
 
             env: {
-
                 ...process.env,
-
                 ...streams,
 
                 REDIS_URL,
@@ -194,13 +185,9 @@ function startEngine(
                     String(warmupEnabled),
 
                 DB_HOST: "127.0.0.1",
-
                 DB_PORT: "5433",
-
                 DB_DATABASE: "stock_alerts_test",
-
                 DB_USERNAME: "stock_user",
-
                 DB_PASSWORD,
 
                 PGOPTIONS:
@@ -214,13 +201,9 @@ function startEngine(
     );
 
     const engine = {
-
         child,
-
         output: "",
-
         error: null,
-
         closed: null
     };
 
@@ -233,21 +216,18 @@ function startEngine(
     });
 
     child.on("error", error => {
-
         engine.error = error;
     });
 
     child.stdout.on("data", data => {
 
         engine.output += data.toString();
-
         process.stdout.write(data);
     });
 
     child.stderr.on("data", data => {
 
         engine.output += data.toString();
-
         process.stderr.write(data);
     });
 
@@ -274,7 +254,6 @@ async function waitFor(
     ) {
 
         if (engine?.error) {
-
             throw engine.error;
         }
 
@@ -292,7 +271,6 @@ async function waitFor(
         }
 
         if (await condition()) {
-
             return;
         }
 
@@ -304,10 +282,10 @@ async function waitFor(
     );
 }
 
+
 async function waitForReady(engine, streams) {
 
     await waitFor(
-
         () =>
 
             engine.output.includes(
@@ -322,6 +300,7 @@ async function waitForReady(engine, streams) {
     );
 }
 
+
 async function stopEngine(engine) {
 
     if (
@@ -335,7 +314,6 @@ async function stopEngine(engine) {
     const result = await engine.closed;
 
     if (currentEngine === engine) {
-
         currentEngine = null;
     }
 
@@ -350,7 +328,6 @@ async function stopEngine(engine) {
 function createEvent(type, data) {
 
     return {
-
         event_id: randomUUID(),
 
         event_type: type,
@@ -364,11 +341,11 @@ function createEvent(type, data) {
     };
 }
 
+
 async function publishAlert(streams) {
 
     const event = createEvent(
         "alert.created",
-
         {
             alert_id: streamAlertId,
 
@@ -383,22 +360,19 @@ async function publishAlert(streams) {
     );
 
     return client.xAdd(
-
         streams.ALERT_STREAM,
-
         "*",
-
         {
             event: JSON.stringify(event)
         }
     );
 }
 
+
 async function publishPrice(streams, price) {
 
     const event = createEvent(
         "price.updated",
-
         {
             symbol: SYMBOL,
 
@@ -407,11 +381,8 @@ async function publishPrice(streams, price) {
     );
 
     return client.xAdd(
-
         streams.PRICE_STREAM,
-
         "*",
-
         {
             event: JSON.stringify(event)
         }
@@ -434,7 +405,6 @@ async function groupDrained(stream, group) {
     );
 
     return Boolean(
-
         info &&
 
         info.lag != null &&
@@ -445,14 +415,12 @@ async function groupDrained(stream, group) {
     );
 }
 
+
 async function getTriggers(streams) {
 
     const messages = await client.xRange(
-
         streams.NOTIFICATION_STREAM,
-
         "-",
-
         "+"
     );
 
@@ -499,11 +467,8 @@ async function runTests() {
         // --------------------------------
 
         let engine = startEngine(
-
             disabledStreams,
-
             false,
-
             {
                 DB_DATABASE:
                     `missing_${suffix}`
@@ -532,7 +497,6 @@ async function runTests() {
         );
 
         await waitFor(
-
             () => groupDrained(
                 disabledStreams.PRICE_STREAM,
                 disabledStreams.PRICE_GROUP
@@ -542,11 +506,9 @@ async function runTests() {
         );
 
         assert.equal(
-
             await client.xLen(
                 disabledStreams.NOTIFICATION_STREAM
             ),
-
             0
         );
 
@@ -562,13 +524,9 @@ async function runTests() {
         // --------------------------------
 
         await client.xGroupCreate(
-
             enabledStreams.PRICE_STREAM,
-
             enabledStreams.PRICE_GROUP,
-
             "0",
-
             { MKSTREAM: true }
         );
 
@@ -595,16 +553,16 @@ async function runTests() {
         );
 
         assert.ok(
-
             engine.output.includes(
                 "PostgreSQL startup warm-up completed"
             )
         );
 
-        assert.ok(
+        // Three alerts are active in PostgreSQL.
 
+        assert.ok(
             engine.output.includes(
-                "Total Alerts: 2"
+                "Total Alerts: 3"
             )
         );
 
@@ -618,27 +576,22 @@ async function runTests() {
         // --------------------------------
 
         assert.equal(
-
             await client.hGet(
                 dataKey,
                 String(inactiveId)
             ),
-
             null
         );
 
         assert.equal(
-
             await client.zScore(
                 aboveKey,
                 String(inactiveId)
             ),
-
             null
         );
 
         const belowAlert = JSON.parse(
-
             await client.hGet(
                 dataKey,
                 String(belowId)
@@ -651,12 +604,10 @@ async function runTests() {
         );
 
         assert.equal(
-
             await client.zScore(
                 belowKey,
                 String(belowId)
             ),
-
             180
         );
 
@@ -684,7 +635,28 @@ async function runTests() {
                 `Waiting for new events: ${enabledStreams.PRICE_STREAM}`
             );
 
-        assert.ok(warmupPosition >= 0);
+        const streamAlertPosition =
+            engine.output.indexOf(
+                `Alert stored: ${streamAlertId}`
+            );
+
+        assert.ok(
+            warmupPosition >= 0
+        );
+
+        // The alert event must be processed
+        // after PostgreSQL warm-up.
+
+        assert.ok(
+            streamAlertPosition > warmupPosition
+        );
+
+        // The alert event must be processed
+        // before initial catch-up completes.
+
+        assert.ok(
+            streamAlertPosition < catchupPosition
+        );
 
         assert.ok(
             catchupPosition > warmupPosition
@@ -695,21 +667,15 @@ async function runTests() {
         );
 
         await waitFor(
-
             async () =>
 
                 await groupDrained(
-
                     enabledStreams.ALERT_STREAM,
-
                     enabledStreams.ALERT_GROUP
-
                 ) &&
 
                 await groupDrained(
-
                     enabledStreams.PRICE_STREAM,
-
                     enabledStreams.PRICE_GROUP
                 ),
 
@@ -729,7 +695,6 @@ async function runTests() {
             await getTriggers(enabledStreams);
 
         const databaseTrigger = triggers.find(
-
             event =>
                 event.data.alert_id === activeId
         );
@@ -747,14 +712,12 @@ async function runTests() {
         );
 
         assert.equal(
-
             Boolean(
                 await client.sIsMember(
                     triggeredKey,
                     String(activeId)
                 )
             ),
-
             true
         );
 
@@ -764,11 +727,10 @@ async function runTests() {
 
 
         // --------------------------------
-        // Test 6: Stream-loaded trigger
+        // Test 6: Database-backed stream alert
         // --------------------------------
 
         const streamTrigger = triggers.find(
-
             event =>
                 event.data.alert_id === streamAlertId
         );
@@ -791,14 +753,12 @@ async function runTests() {
         );
 
         assert.equal(
-
             await client.hLen(dataKey),
-
             1
         );
 
         console.log(
-            "PASS: Triggering Redis Stream alerts"
+            "PASS: Triggering database-backed stream alerts"
         );
 
 
@@ -826,31 +786,27 @@ async function runTests() {
         );
 
         await waitFor(
-
             async () =>
 
                 await groupDrained(
-
                     enabledStreams.ALERT_STREAM,
-
                     enabledStreams.ALERT_GROUP
-
                 ) &&
 
                 await groupDrained(
-
                     enabledStreams.PRICE_STREAM,
-
                     enabledStreams.PRICE_GROUP
                 ),
 
             engine
         );
 
-        assert.ok(
+        // Two alerts were already triggered
+        // before the restart.
 
+        assert.ok(
             engine.output.includes(
-                "Skipped Alerts: 1"
+                "Skipped Alerts: 2"
             )
         );
 
@@ -858,14 +814,11 @@ async function runTests() {
             await getTriggers(enabledStreams);
 
         assert.equal(
-
             repeatedTriggers.length,
-
             2
         );
 
         assert.deepEqual(
-
             repeatedTriggers
                 .map(event => event.data.alert_id)
                 .sort((a, b) => a - b),
@@ -874,9 +827,7 @@ async function runTests() {
         );
 
         assert.equal(
-
             await client.hLen(dataKey),
-
             1
         );
 
@@ -892,11 +843,8 @@ async function runTests() {
         // --------------------------------
 
         engine = startEngine(
-
             failedStreams,
-
             true,
-
             {
                 DB_DATABASE:
                     `missing_${suffix}`
@@ -904,7 +852,6 @@ async function runTests() {
         );
 
         await waitFor(
-
             () =>
                 engine.child.exitCode !== null,
 
@@ -922,21 +869,18 @@ async function runTests() {
         );
 
         assert.ok(
-
             engine.output.includes(
                 "Matching Engine Error:"
             )
         );
 
         assert.ok(
-
             !engine.output.includes(
                 "Matching Engine Started"
             )
         );
 
         assert.ok(
-
             !engine.output.includes(
                 `Waiting for new events: ${failedStreams.PRICE_STREAM}`
             )
@@ -961,7 +905,7 @@ async function runTests() {
 
         console.log("Failed: 0");
 
-        console.log("Database Active Alerts: 2");
+        console.log("Database Active Alerts: 3");
 
         console.log("Inactive Alerts Excluded: 1");
 

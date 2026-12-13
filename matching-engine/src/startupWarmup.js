@@ -1,7 +1,6 @@
 const { redisClient } = require("./redis");
 
 const {
-    createPostgresPool,
     checkPostgresConnection
 } = require("./postgres");
 
@@ -57,7 +56,14 @@ async function prepareConsumerGroups() {
     );
 }
 
-async function runStartupWarmup() {
+async function runStartupWarmup(pool) {
+
+    if (!pool) {
+
+        throw new Error(
+            "PostgreSQL pool is required"
+        );
+    }
 
     console.log(
         "PostgreSQL startup warm-up enabled"
@@ -65,26 +71,17 @@ async function runStartupWarmup() {
 
     await prepareConsumerGroups();
 
-    const pool = createPostgresPool();
+    await checkPostgresConnection(pool);
 
-    try {
+    const result = await warmUpAlerts(
+        getActiveAlerts(pool)
+    );
 
-        await checkPostgresConnection(pool);
+    console.log(
+        "PostgreSQL startup warm-up completed"
+    );
 
-        const result = await warmUpAlerts(
-            getActiveAlerts(pool)
-        );
-
-        console.log(
-            "PostgreSQL startup warm-up completed"
-        );
-
-        return result;
-
-    } finally {
-
-        await pool.end();
-    }
+    return result;
 }
 
 async function waitForAlertCatchup(

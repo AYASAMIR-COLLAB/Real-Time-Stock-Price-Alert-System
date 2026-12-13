@@ -14,12 +14,18 @@ const {
 } = require("./priceConsumer");
 
 const {
+    createPostgresPool
+} = require("./postgres");
+
+const {
     isWarmupEnabled,
     runStartupWarmup,
     waitForAlertCatchup
 } = require("./startupWarmup");
 
 async function main() {
+
+    let pool = null;
 
     try {
 
@@ -30,10 +36,12 @@ async function main() {
 
         if (warmupEnabled) {
 
-            await runStartupWarmup();
+            pool = createPostgresPool();
+
+            await runStartupWarmup(pool);
 
             const alertTask =
-                startAlertConsumer();
+                startAlertConsumer(pool);
 
             await Promise.race([
 
@@ -98,6 +106,13 @@ async function main() {
         if (redisClient.isOpen) {
 
             await redisClient.close();
+        }
+
+    } finally {
+
+        if (pool) {
+
+            await pool.end();
         }
     }
 }
