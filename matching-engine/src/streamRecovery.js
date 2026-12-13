@@ -1,3 +1,7 @@
+const {
+    parseStreamEvent
+} = require("./eventParser");
+
 const { redisClient } = require("./redis");
 
 const { setTimeout: sleep } =
@@ -99,9 +103,7 @@ async function processBatch(
                 }
             }
 
-            const event = JSON.parse(
-                message.message.event
-            );
+            const event = parseStreamEvent(message);
 
             await handler(event);
 
