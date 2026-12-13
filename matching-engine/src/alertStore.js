@@ -1,11 +1,16 @@
 const { redisClient } = require("./redis");
 
+const {
+    STORE_ALERT_SCRIPT
+} = require("./alertScripts");
+
 function getKeys(symbol) {
 
     return {
         above: `alerts:${symbol}:above`,
         below: `alerts:${symbol}:below`,
-        data: `alerts:${symbol}:data`
+        data: `alerts:${symbol}:data`,
+        triggered: `alerts:${symbol}:triggered`
     };
 }
 
@@ -27,29 +32,26 @@ async function storeAlert(alert) {
         throw new Error("Invalid alert direction");
     }
 
-    const sortedSetKey = keys[alert.direction];
+    const result = await redisClient.eval(
+        STORE_ALERT_SCRIPT,
+        {
+            keys: [
+                keys.above,
+                keys.below,
+                keys.data,
+                keys.triggered
+            ],
 
-    const oppositeKey =
-        alert.direction === "above"
-            ? keys.below
-            : keys.above;
+            arguments: [
+                alertId,
+                String(targetPrice),
+                alert.direction,
+                JSON.stringify(alert)
+            ]
+        }
+    );
 
-    await redisClient.multi()
-
-        .hSet(
-            keys.data,
-            alertId,
-            JSON.stringify(alert)
-        )
-
-        .zRem(oppositeKey, alertId)
-
-        .zAdd(sortedSetKey, {
-            score: targetPrice,
-            value: alertId
-        })
-
-        .exec();
+    return result === 1;
 }
 
 async function getMatchingAlerts(symbol, currentPrice) {
@@ -113,6 +115,7 @@ async function removeAlert(symbol, alertId) {
 }
 
 module.exports = {
+    getKeys,
     storeAlert,
     getMatchingAlerts,
     removeAlert

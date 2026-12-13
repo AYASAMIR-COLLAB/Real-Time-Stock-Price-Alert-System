@@ -1,6 +1,5 @@
 const {
-    getMatchingAlerts,
-    removeAlert
+    getMatchingAlerts
 } = require("./alertStore");
 
 const {
@@ -46,11 +45,6 @@ async function matchPrice(priceData) {
             await publishTriggeredAlert(
                 alert,
                 current_price
-            );
-
-            await removeAlert(
-                symbol,
-                alert.alert_id
             );
         }
     }

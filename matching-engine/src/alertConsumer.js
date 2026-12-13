@@ -71,7 +71,22 @@ async function startAlertConsumer() {
 
                     if (event.event_type === "alert.created") {
 
-                        await storeAlert(event.data);
+                        const stored = await storeAlert(
+                            event.data
+                        );
+
+                        if (stored) {
+
+                            console.log(
+                                `Alert stored: ${event.data.alert_id}`
+                            );
+
+                        } else {
+
+                            console.log(
+                                `Duplicate triggered alert ignored: ${event.data.alert_id}`
+                            );
+                        }
                     }
 
                     await redisClient.xAck(
