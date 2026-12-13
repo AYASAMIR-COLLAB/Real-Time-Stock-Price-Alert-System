@@ -8,7 +8,7 @@ const { setTimeout: sleep } =
 
 const path = require("node:path");
 
-const REDIS_URL = "redis://127.0.0.1:6380";
+const REDIS_URL = (process.env.BENCHMARK_REDIS_URL || "redis://127.0.0.1:6380");
 
 process.env.REDIS_URL = REDIS_URL;
 
@@ -800,7 +800,7 @@ async function run() {
         await client.connect();
 
         console.log(
-            "Connected to Benchmark Redis on port 6380"
+            `Connected to Benchmark Redis: ${new URL(REDIS_URL).host} | Database: ${new URL(REDIS_URL).pathname.slice(1) || "0"}`
         );
 
         console.log(`Run ID: ${runId}`);
