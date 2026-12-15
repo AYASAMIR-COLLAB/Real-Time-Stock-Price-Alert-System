@@ -30,10 +30,16 @@ function parseFields(fields) {
 async function handleMessage(id, fields) {
   const raw = parseFields(fields);
   // نفترض إن الحدث كله جوه حقل payload كـ JSON (محتاج تأكيد من الفريق)
-    const event = raw.event ? JSON.parse(raw.event) : raw.payload ? JSON.parse(raw.payload) : raw;
+  const event = raw.event ? JSON.parse(raw.event) : raw.payload ? JSON.parse(raw.payload) : raw;
 
   if (event.event_type !== 'alert.triggered') {
     await redis.xack(STREAM, GROUP, id); // مش بتاعنا، نعمله ACK ونعدّي
+    return;
+  }
+  const doneKey = `processed:${event.event_id}`;
+  if (await redis.exists(doneKey)) {
+    await redis.xack(STREAM, GROUP, id);
+    console.log(`Duplicate ${event.event_id}, skipped`);
     return;
   }
 
@@ -56,6 +62,7 @@ async function handleMessage(id, fields) {
     }
   );
 
+  await redis.set(doneKey, '1', 'EX', 86400);
   await redis.xack(STREAM, GROUP, id); // ACK بعد النجاح بس
   console.log(`Processed ${event.event_id}`);
 }
