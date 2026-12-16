@@ -1,23 +1,145 @@
+x-db: &db
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_DATABASE: ${DB_DATABASE:-stock_alerts}
+  DB_USERNAME: ${DB_USERNAME:-stock_user}
+  DB_PASSWORD: ${DB_PASSWORD:-change_me}
+
+# إعدادات مشتركة لخدمات Laravel (api و migrate و outbox-publisher)
+x-laravel: &laravel
+  image: stock-alert-api
+  working_dir: /var/www/html
+  volumes:
+    - ./api:/var/www/html
+    - api_vendor:/var/www/html/vendor
+  env_file:
+    - ./api/.env
+  environment:
+    <<: *db
+    DB_CONNECTION: pgsql
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-token}
+
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-stock_alerts}
+      POSTGRES_USER: ${DB_USERNAME:-stock_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change_me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-stock_user} -d ${DB_DATABASE:-stock_alerts}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   redis:
-    image: redis:7
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
     ports:
       - "6379:6379"
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
 
-  notification-service:
-    build: ./notification-service
+  migrate:
+    <<: *laravel
+    pull_policy: never
+    command: php artisan migrate --force
     depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *laravel
+    build: ./api
+    restart: unless-stopped
+    # --no-reload عشان متغيرات الـ compose توصل لـ PHP ومتتبدلش بقيم api/.env
+    command: php artisan serve --host=0.0.0.0 --port=8000 --no-reload
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
+
+  outbox-publisher:
+    <<: *laravel
+    pull_policy: never
+    restart: unless-stopped
+    command: sh -c "while true; do php artisan outbox:publish; sleep 1; done"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  matching-engine:
+    build: ./matching-engine
+    restart: unless-stopped
+    environment:
+      <<: *db
+      REDIS_URL: redis://redis:6379
+      ALERT_STREAM: alerts.events
+      PRICE_STREAM: prices.events
+      NOTIFICATION_STREAM: notifications.events
+      ALERT_GROUP: matching-alerts-group
+      ALERT_CONSUMER: matching-consumer-1
+      PRICE_GROUP: matching-prices-group
+      PRICE_CONSUMER: price-consumer-1
+      POSTGRES_WARMUP_ENABLED: "true"
+      REDIS_RECONCILIATION_ENABLED: "false"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  price-simulator:
+    build: ./price-simulator
+    restart: unless-stopped
+    environment:
+      REDIS_URL: redis://redis:6379
+      PRICE_STREAM: prices.events
+      STOCK_COUNT: ${STOCK_COUNT:-5000}
+      UPDATES_PER_SECOND: ${UPDATES_PER_SECOND:-2000}
+      BATCH_INTERVAL_MS: "50"
+      RUN_DURATION_SECONDS: "0"
+    depends_on:
+      matching-engine:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+  notification-service:
+    build: ./notification-service
+    restart: unless-stopped
     environment:
       REDIS_URL: redis://redis:6379
       STREAM_NAME: notifications.events
       GROUP_NAME: notification-service
       CONSUMER_NAME: notifier-1
-      LARAVEL_URL: http://host.docker.internal:8000/api/internal/notifications
-      INTERNAL_TOKEN: change-me
+      LARAVEL_URL: http://api:8000/api/internal/notifications
+      INTERNAL_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-token}
+    depends_on:
+      api:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+volumes:
+  api_vendor:
+  postgres_data:
+  redis_data:
